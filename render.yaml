@@ -18,6 +18,8 @@ services:
         generateValue: true
       - key: MONITOR_KEY
         generateValue: true
+      - key: INTEGRACAO_KEY
+        generateValue: true
       - key: MASTER_PASSWORD
         sync: false
       - key: PIN_DYOVANNA
