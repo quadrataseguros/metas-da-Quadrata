@@ -24,6 +24,9 @@ if (url) {
       await q(`ALTER TABLE vendas ADD COLUMN IF NOT EXISTS percentual NUMERIC`);
       await q(`ALTER TABLE vendas ADD COLUMN IF NOT EXISTS comissao NUMERIC`);
       await q(`CREATE INDEX IF NOT EXISTS vendas_data ON vendas (data)`);
+      // Venda vinda de outro sistema (ex.: funil do WhatsApp Equipe): o id de lá, para não duplicar.
+      await q(`ALTER TABLE vendas ADD COLUMN IF NOT EXISTS origem TEXT`);
+      await q(`CREATE UNIQUE INDEX IF NOT EXISTS vendas_origem ON vendas (origem)`);
       await q(`CREATE TABLE IF NOT EXISTS historico (chave TEXT PRIMARY KEY, valores JSONB NOT NULL, atualizado TIMESTAMPTZ NOT NULL DEFAULT now())`);
       await q(`CREATE TABLE IF NOT EXISTS config (id TEXT PRIMARY KEY, dados JSONB NOT NULL)`);
     },
@@ -51,6 +54,18 @@ if (url) {
         [id, v.vendedora, v.produto, v.seguradora, v.valor, v.data, v.obs, v.ts, v.cliente, v.percentual, v.comissao, v.tipo, v.credito]);
       return { id, ...v };
     },
+    // Cria ou atualiza pela origem. Na atualização mantém id e ts (a TV não comemora de novo).
+    async upsertOrigem(v) {
+      const r = await q(`INSERT INTO vendas (id, vendedora, produto, seguradora, valor, data, obs, ts, cliente, percentual, comissao, tipo, credito, origem)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          ON CONFLICT (origem) DO UPDATE SET vendedora=$2, produto=$3, seguradora=$4, valor=$5, data=$6, cliente=$9, percentual=$10,
+            comissao=$11, tipo=$12, credito=$13
+          RETURNING id, ts, (xmax = 0) AS criada`,
+        [crypto.randomUUID(), v.vendedora, v.produto, v.seguradora, v.valor, v.data, v.obs, v.ts, v.cliente, v.percentual, v.comissao, v.tipo, v.credito, v.origem]);
+      const row = r.rows[0];
+      return { venda: { ...v, id: row.id, ts: Number(row.ts) }, criada: row.criada };
+    },
+    async delOrigem(origem) { return (await q(`DELETE FROM vendas WHERE origem = $1`, [origem])).rowCount > 0; },
     delVenda: (id) => q(`DELETE FROM vendas WHERE id = $1`, [id]),
     zerarVendas: () => q(`DELETE FROM vendas`),
     async getVenda(id) {
@@ -80,6 +95,12 @@ if (url) {
     async init() { if (fs.existsSync(file)) db = JSON.parse(fs.readFileSync(file, "utf8")); },
     async estado() { return db; },
     async addVenda(v) { const venda = { id: crypto.randomUUID(), ...v }; db.vendas.unshift(venda); save(); return venda; },
+    async upsertOrigem(v) {
+      const antiga = db.vendas.find((x) => x.origem === v.origem);
+      if (antiga) { Object.assign(antiga, { ...v, id: antiga.id, ts: antiga.ts, obs: antiga.obs }); save(); return { venda: antiga, criada: false }; }
+      const venda = { id: crypto.randomUUID(), ...v }; db.vendas.unshift(venda); save(); return { venda, criada: true };
+    },
+    async delOrigem(origem) { const n = db.vendas.length; db.vendas = db.vendas.filter((v) => v.origem !== origem); save(); return db.vendas.length < n; },
     async delVenda(id) { db.vendas = db.vendas.filter((v) => v.id !== id); save(); },
     async zerarVendas() { db.vendas = []; save(); },
     async getVenda(id) { return db.vendas.find((v) => v.id === id) || null; },

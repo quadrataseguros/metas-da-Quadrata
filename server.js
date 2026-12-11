@@ -15,6 +15,8 @@ const PINS = {
   fabricio: process.env.PIN_FABRICIO || "",
 };
 const MONITOR_KEY = process.env.MONITOR_KEY || "";
+// Chave que outro sistema (o funil do WhatsApp Equipe) usa para lançar vendas. Vazia = integração desligada.
+const INTEGRACAO_KEY = process.env.INTEGRACAO_KEY || "";
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const COOKIE = "arena_sessao";
 const MAX_AGE_DAYS = 180;
@@ -27,7 +29,7 @@ if (!MASTER_PASSWORD || Object.values(PINS).some((p) => !p)) {
 const SIGILO = ["cliente", "percentual", "comissao"];
 // Consórcio e financiamento: comissão de 0,3% do crédito. Ficam fora da produção (valor = 0) e aparecem à parte.
 const PCT_CREDITO = 0.3;
-const publica = (v) => { const o = { ...v }; for (const k of SIGILO) delete o[k]; return o; };
+const publica = (v) => { const o = { ...v }; for (const k of [...SIGILO, "origem"]) delete o[k]; return o; };
 
 const VENDEDORAS = ["dyovanna", "anaclara", "alana", "fabricio"];
 const PRODUTOS = ["auto", "resid", "vida", "empre", "outros", "financ", "consorcio"];
@@ -232,6 +234,36 @@ app.delete("/api/vendas/:id", need("master", "equipe"), async (req, res, next) =
   try { if (!(await vendaDona(req, res))) return; await store.delVenda(req.params.id); broadcast({ tipo: "mudou" }); res.json({ ok: true }); } catch (e) { next(e); }
 });
 
+/* ---------- integração: vendas vindas do funil do WhatsApp Equipe ---------- */
+// Autentica só pela chave no cabeçalho "Authorization: Bearer ...", nunca por cookie.
+// A venda é identificada pela origem (ex.: "wq-<id do cartão>"): repetir o pedido não duplica.
+const ORIGEM = /^[a-z]{2,10}-[A-Za-z0-9-]{8,64}$/;
+function integracao(req, res, next) {
+  if (!INTEGRACAO_KEY) return res.status(503).json({ erro: "Integração desligada na Arena." });
+  if (tooMany(req.ip)) return res.status(429).json({ erro: "Muitas tentativas. Espere alguns minutos." });
+  const h = String(req.headers.authorization || ""), k = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+  if (!k || !same(k, INTEGRACAO_KEY)) { tries.get(req.ip).push(Date.now()); return res.status(401).json({ erro: "Chave de integração inválida." }); }
+  if (!ORIGEM.test(req.params.origem)) return res.status(400).json({ erro: "Origem inválida." });
+  next();
+}
+app.put("/api/integracao/vendas/:origem", integracao, async (req, res, next) => {
+  try {
+    const m = montaVenda(req.body || {}, { role: "integracao" });
+    if (m.erro) return res.status(400).json({ erro: m.erro });
+    const { venda, criada } = await store.upsertOrigem({ ...m.venda, ts: Date.now(), origem: req.params.origem });
+    // Venda nova comemora na TV; atualização só redesenha.
+    broadcast(criada ? { tipo: "venda", venda: publica(venda) } : { tipo: "mudou" });
+    res.json({ id: venda.id, criada });
+  } catch (e) { next(e); }
+});
+app.delete("/api/integracao/vendas/:origem", integracao, async (req, res, next) => {
+  try {
+    const removida = await store.delOrigem(req.params.origem);
+    if (removida) broadcast({ tipo: "mudou" });
+    res.json({ ok: true, removida });
+  } catch (e) { next(e); }
+});
+
 app.put("/api/historico/:chave", need("master"), async (req, res, next) => {
   try {
     if (!/^\d{4}-\d{2}$/.test(req.params.chave)) return res.status(400).json({ erro: "Mês inválido." });
@@ -354,4 +386,4 @@ async function aplicaSeed() {
   for (const [k, v] of valores) mm[k] = { ...(mm[k] || { liberado: false }), ...v };
   if (novos.length || valores.length) { await store.setRegras({ ...(e.regras || {}), metasMes: mm }); console.log("seed: metas " + [...novos, ...valores].map(([k]) => k)); }
 }
-store.init().then(aplicaSeed).then(() => app.listen(PORT, () => console.log(`Quadrata - Metas no ar na porta ${PORT} (${store.tipo})`)));
+store.init().then(aplicaSeed).then(() => app.listen(PORT, () => console.log(`Quadrata - Metas no ar na porta ${PORT} (${store.tipo})` + (INTEGRACAO_KEY ? ", integração ligada" : ""))));
