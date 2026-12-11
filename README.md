@@ -43,3 +43,15 @@ O funil do WhatsApp Equipe lança e retira vendas por uma chave própria, sem se
 Para ligar: no Render, copie o valor de `INTEGRACAO_KEY` do serviço `arena-quadrata` (se não existir, crie a variável com um texto longo e aleatório) e cole no WhatsApp Equipe como `ARENA_INTEGRATION_KEY`, junto com `ARENA_URL` (o endereço da Arena).
 
 Testar no computador: `npm test` (sobe o servidor com arquivo local e confere criar, repetir, atualizar, validar e retirar).
+
+## Arena dentro do Dashboard do WhatsApp Equipe
+
+O Dashboard do Equipe mostra a Arena num quadro (iframe) no topo. O navegador bloqueia cookie de terceiros, então a Arena embutida não usa cookie:
+
+1. O servidor do Equipe chama `POST /api/integracao/sessao` com `Authorization: Bearer <INTEGRACAO_KEY>` e o corpo `{"role":"master"}`, `{"role":"equipe","vendedora":"alana"}` ou `{"role":"monitor"}`.
+2. A Arena devolve um token assinado que vale 12 horas. A chave de integração fica só no servidor do Equipe.
+3. O quadro abre `/embed#t=<token>`. A página guarda o token só naquela aba, tira ele do endereço e o envia no cabeçalho `Authorization` (e em `?s=` apenas no tempo real, que não aceita cabeçalho).
+
+Variável opcional `EMBED_ORIGIN` (ex.: `https://whatsapp-quadrata.onrender.com`): só esse endereço pode embutir a Arena (`frame-ancestors`). Recomendado em produção. Sem ela, qualquer site pode embutir `/embed`, mas continua precisando de token.
+
+Testar: `npm test` (inclui `test/embed.test.js`: sessão só com a chave, perfis, token adulterado, monitor só leitura, `?s=` só no tempo real, cabeçalho de embutir).

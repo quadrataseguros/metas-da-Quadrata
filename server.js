@@ -38,8 +38,8 @@ const SEGURADORAS = ["PORTO", "AZUL", "ITAÚ", "ALLIANZ", "TOKIO MARINE", "BRADE
 
 /* ---------- sessão em cookie assinado ---------- */
 const sign = (v) => crypto.createHmac("sha256", SESSION_SECRET).update(v).digest("base64url");
-function makeToken(role, vendedora) {
-  const body = Buffer.from(JSON.stringify({ role, vendedora, exp: Date.now() + MAX_AGE_DAYS * 864e5 })).toString("base64url");
+function makeToken(role, vendedora, ttlMs = MAX_AGE_DAYS * 864e5) {
+  const body = Buffer.from(JSON.stringify({ role, vendedora, exp: Date.now() + ttlMs })).toString("base64url");
   return body + "." + sign(body);
 }
 function readToken(tok) {
@@ -72,8 +72,13 @@ const same = (a, b) => {
 const app = express();
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "200kb" }));
+// Sessão por cookie (uso normal) ou por token no cabeçalho "Authorization: Bearer" (Arena embutida no Equipe,
+// onde navegadores bloqueiam cookie de terceiros). O SSE não aceita cabeçalho, então /api/ao-vivo aceita "?s=".
 app.use((req, _res, next) => {
-  const t = readToken(cookies(req)[COOKIE]);
+  const h = String(req.headers.authorization || "");
+  let t = h.startsWith("Bearer ") ? readToken(h.slice(7).trim()) : null;
+  if (!t && req.path === "/api/ao-vivo" && typeof req.query.s === "string") t = readToken(req.query.s);
+  if (!t) t = readToken(cookies(req)[COOKIE]);
   req.role = t ? t.role : null;
   req.vendedora = t ? t.vendedora : null;
   next();
@@ -238,14 +243,25 @@ app.delete("/api/vendas/:id", need("master", "equipe"), async (req, res, next) =
 // Autentica só pela chave no cabeçalho "Authorization: Bearer ...", nunca por cookie.
 // A venda é identificada pela origem (ex.: "wq-<id do cartão>"): repetir o pedido não duplica.
 const ORIGEM = /^[a-z]{2,10}-[A-Za-z0-9-]{8,64}$/;
-function integracao(req, res, next) {
+function chaveIntegracao(req, res, next) {
   if (!INTEGRACAO_KEY) return res.status(503).json({ erro: "Integração desligada na Arena." });
   if (tooMany(req.ip)) return res.status(429).json({ erro: "Muitas tentativas. Espere alguns minutos." });
   const h = String(req.headers.authorization || ""), k = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!k || !same(k, INTEGRACAO_KEY)) { tries.get(req.ip).push(Date.now()); return res.status(401).json({ erro: "Chave de integração inválida." }); }
-  if (!ORIGEM.test(req.params.origem)) return res.status(400).json({ erro: "Origem inválida." });
   next();
 }
+function integracao(req, res, next) {
+  chaveIntegracao(req, res, () => (ORIGEM.test(req.params.origem) ? next() : res.status(400).json({ erro: "Origem inválida." })));
+}
+// O Equipe pede aqui uma sessão curta para o painel embutido (iframe). A chave nunca vai para o navegador:
+// só o token assinado, que vale 12 h, serve a esta Arena e não permite lançar vendas pela integração.
+const EMBED_TTL = 12 * 3600e3;
+app.post("/api/integracao/sessao", chaveIntegracao, (req, res) => {
+  const { role, vendedora } = req.body || {};
+  if (!["master", "equipe", "monitor"].includes(role)) return res.status(400).json({ erro: "Perfil inválido." });
+  if (role === "equipe" && !VENDEDORAS.includes(vendedora)) return res.status(400).json({ erro: "Vendedora inválida." });
+  res.json({ token: makeToken(role, role === "equipe" ? vendedora : undefined, EMBED_TTL), expiraEm: Date.now() + EMBED_TTL });
+});
 app.put("/api/integracao/vendas/:origem", integracao, async (req, res, next) => {
   try {
     const m = montaVenda(req.body || {}, { role: "integracao" });
@@ -358,6 +374,13 @@ app.get("/healthz", (_req, res) => res.send("ok"));
 // Páginas sempre revalidadas: depois de uma atualização, todos veem a versão nova sem limpar o cache.
 const pagina = (res, f) => res.set("Cache-Control", "no-cache").sendFile(path.join(__dirname, "public", f));
 app.get("/login", (_req, res) => pagina(res, "login.html"));
+// Versão para iframe: o token vem no fragmento da URL (#t=...) e é tratado pelo próprio index.html.
+// EMBED_ORIGIN (ex.: https://equipe.exemplo.com) limita quem pode embutir; vazio = sem limite.
+const EMBED_ORIGIN = (process.env.EMBED_ORIGIN || "").trim();
+app.get("/embed", (_req, res) => {
+  if (EMBED_ORIGIN) res.set("Content-Security-Policy", `frame-ancestors 'self' ${EMBED_ORIGIN}`);
+  pagina(res, "index.html");
+});
 app.get("/", (req, res) => (req.role ? pagina(res, "index.html") : res.redirect("/login")));
 app.use(express.static(path.join(__dirname, "public"), { index: false }));
 

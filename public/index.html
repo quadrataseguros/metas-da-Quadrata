@@ -4,6 +4,28 @@
 <title>Quadrata - Metas</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<script>
+/* Modo embutido (iframe no WhatsApp Equipe): o navegador bloqueia cookie de terceiros, então a sessão
+   vem num token no fragmento da URL (#t=...), guardado só nesta aba e enviado no cabeçalho Authorization. */
+(function(){
+  if(location.pathname!=="/embed")return;
+  var tok=null,m=/[#&]t=([^&]+)/.exec(location.hash);
+  try{
+    if(m){tok=decodeURIComponent(m[1]);sessionStorage.setItem("arena_embed",tok);history.replaceState(null,"",location.pathname)}
+    else tok=sessionStorage.getItem("arena_embed");
+  }catch(e){if(m)tok=decodeURIComponent(m[1])}
+  window.EMBED=true;
+  document.documentElement.classList.add("embed");
+  if(!tok){document.addEventListener("DOMContentLoaded",function(){document.body.innerHTML='<p style="padding:24px;font:15px sans-serif">Sessão da Arena não encontrada. Recarregue o Dashboard.</p>'});return}
+  var f=window.fetch;
+  window.fetch=function(u,o){
+    if(typeof u==="string"&&u.indexOf("/api/")===0){o=Object.assign({},o);var h=new Headers(o.headers||{});h.set("Authorization","Bearer "+tok);o.headers=h}
+    return f.call(this,u,o)
+  };
+  var ES=window.EventSource;
+  window.EventSource=function(u,c){return new ES(u+(u.indexOf("?")<0?"?":"&")+"s="+encodeURIComponent(tok),c)};
+})();
+</script>
 <style>
 /* Layout: um painel, três telas pelo endereço (#vendedoras, #monitor, #master). Cabeçalho fino, ranking e seguradoras lado a lado, lista de vendas embaixo. */
 :root{
@@ -21,6 +43,7 @@
 }
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
+.embed #btnSair{display:none!important}
 body{background:radial-gradient(1200px 600px at 10% -10%,rgba(56,189,248,.08),transparent 60%),radial-gradient(900px 500px at 100% 0%,rgba(144,133,233,.07),transparent 60%),var(--bg);background-attachment:fixed;min-height:100vh;color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.45;margin:0}
 button,input,select{font-family:inherit}
 :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
@@ -1184,9 +1207,13 @@ function celebrate(s){
 
 /* ---- dados (servidor próprio) ---- */
 let ROLE=null,MEU=null;
+function goLogin(){
+  if(window.EMBED){document.body.innerHTML='<p style="padding:24px;font:15px sans-serif">Sessão da Arena expirou. Recarregue o Dashboard.</p>';return}
+  location.href="/login";
+}
 async function api(method,url,body){
   const r=await fetch(url,{method,headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined,credentials:"same-origin"});
-  if(r.status===401){location.href="/login";throw {code:"unauthenticated",message:"Faça login de novo."}}
+  if(r.status===401){goLogin();throw {code:"unauthenticated",message:"Faça login de novo."}}
   const d=await r.json().catch(()=>({}));
   if(!r.ok)throw {code:r.status===403?"permission_denied":"erro",message:d.erro||("Erro "+r.status)};
   return d;
@@ -1213,7 +1240,7 @@ function live(){
 route();
 (async()=>{
   try{const eu=await api("GET","/api/eu");ROLE=eu.role;MEU=eu.vendedora}catch(e){return}
-  if(!ROLE){location.href="/login";return}
+  if(!ROLE){goLogin();return}
   db=API;CAN_EDIT=ROLE==="master";
   $("navMaster").hidden=!CAN_EDIT;
   if(ROLE==="monitor"){$("btnNova").remove();if(VIEW!=="monitor")location.hash="#monitor"}
