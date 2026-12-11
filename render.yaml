@@ -20,6 +20,8 @@ services:
         generateValue: true
       - key: INTEGRACAO_KEY
         generateValue: true
+      - key: EMBED_ORIGIN
+        sync: false
       - key: MASTER_PASSWORD
         sync: false
       - key: PIN_DYOVANNA
