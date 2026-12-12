@@ -21,6 +21,27 @@ Financiamento e consórcio contam só pela Porto. A meta por seguradora é o mes
 
 Para trocar uma senha ou PIN, altere a variável no Render; o site reinicia sozinho. Quem já estava logado continua logado até sair. Para derrubar todos os acessos, gere um novo `SESSION_SECRET`.
 
+## Mudar do Render para o Railway
+
+O arquivo `railway.json` já diz ao Railway como subir o site (`npm start`, verificação em `/healthz`). Os dados do banco antigo são copiados sozinhos na primeira subida, pela variável `COPIAR_DE_DATABASE_URL` (código em `copiar-banco.js`). A cópia só acontece se o banco novo estiver vazio, então repetir o deploy não duplica nada.
+
+1. No Railway, abra o projeto de produção (o mesmo do Quadrata App).
+2. **New > Database > PostgreSQL**. Renomeie para `Postgres-Arena`.
+3. **New > GitHub Repo** e escolha `metas-da-Quadrata`. Renomeie o serviço para `arena-quadrata`.
+4. Na aba **Variables** do serviço `arena-quadrata`, crie:
+   - `DATABASE_URL` = `${{Postgres-Arena.DATABASE_URL}}`
+   - `NODE_ENV` = `production`
+   - `SESSION_SECRET` = `${{secret(48)}}` (o Railway gera sozinho; todos precisarão entrar de novo)
+   - Copiados do Render (serviço `arena-quadrata`, aba Environment), com o mesmo valor: `MONITOR_KEY` (mantém o link da TV), `INTEGRACAO_KEY` (mantém a ligação com o weZap), `MASTER_PASSWORD`, `PIN_DYOVANNA`, `PIN_ANACLARA`, `PIN_ALANA`, `PIN_FABRICIO`.
+   - `COPIAR_DE_DATABASE_URL` = o **External Database URL** do banco `arena-quadrata-db` no Render (botão **Connect**, aba External).
+5. Faça o deploy. Nos logs deve aparecer `cópia do banco antigo: {"vendas":…,"historico":…,"config":…}`. Se aparecer `Falha ao iniciar`, nada foi gravado: confira o endereço e faça o deploy de novo.
+6. Em **Settings > Networking**, gere o domínio do Railway e entre como Master para conferir as vendas e metas.
+7. Apague a variável `COPIAR_DE_DATABASE_URL`.
+8. Troque o endereço da Arena onde ele é usado: o link da TV (`https://NOVO-ENDERECO/tv?k=MONITOR_KEY`) e a variável `ARENA_URL` do weZap.
+9. Depois de uma semana sem problemas, suspenda e apague o serviço `arena-quadrata` e o banco `arena-quadrata-db` no Render.
+
+Faça a troca num horário sem vendas sendo lançadas: o que for lançado no Render depois da cópia não vai para o Railway.
+
 ## Rodar no computador
 
 ```

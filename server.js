@@ -363,6 +363,8 @@ app.use(express.static(path.join(__dirname, "public"), { index: false }));
 
 app.use((err, _req, res, _next) => { console.error(err); res.status(500).json({ erro: "Erro no servidor. Tente de novo." }); });
 
+const { copiarBancoAntigo } = require("./copiar-banco");
+
 // Dados que o Claude preparou (ex.: produção de nov/2025 tirada do relatório do SICS): entram uma vez,
 // só se ainda não existirem, para o Fabricio não precisar colar nada. Nunca sobrescreve o que já foi salvo.
 async function aplicaSeed() {
@@ -386,4 +388,11 @@ async function aplicaSeed() {
   for (const [k, v] of valores) mm[k] = { ...(mm[k] || { liberado: false }), ...v };
   if (novos.length || valores.length) { await store.setRegras({ ...(e.regras || {}), metasMes: mm }); console.log("seed: metas " + [...novos, ...valores].map(([k]) => k)); }
 }
-store.init().then(aplicaSeed).then(() => app.listen(PORT, () => console.log(`Quadrata - Metas no ar na porta ${PORT} (${store.tipo})` + (INTEGRACAO_KEY ? ", integração ligada" : ""))));
+// Mudança de servidor: copia o banco antigo uma vez, antes do seed (ver copiar-banco.js e o README).
+async function copiaBancoAntigo() {
+  const origem = process.env.COPIAR_DE_DATABASE_URL;
+  if (!origem || store.tipo !== "postgres") return;
+  const r = await copiarBancoAntigo(origem, process.env.DATABASE_URL);
+  console.log(r.copiou ? "cópia do banco antigo: " + JSON.stringify(r.total) : "cópia do banco antigo não feita: " + r.motivo);
+}
+store.init().then(copiaBancoAntigo).then(aplicaSeed).then(() => app.listen(PORT, () => console.log(`Quadrata - Metas no ar na porta ${PORT} (${store.tipo})` + (INTEGRACAO_KEY ? ", integração ligada" : "")))).catch((e) => { console.error("Falha ao iniciar:", e.message); process.exit(1); });
